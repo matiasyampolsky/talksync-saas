@@ -100,6 +100,20 @@ def pcm_to_wav(pcm: bytes, sr: int = 16000, ch: int = 1, bits: int = 16) -> byte
 # ══════════════════════════════════════════════
 # AI Pipeline Stages
 # ══════════════════════════════════════════════
+import re
+
+def _contains_hebrew(text: str) -> bool:
+    """Check if text contains at least one Hebrew character."""
+    return bool(re.search(r'[\u0590-\u05FF]', text))
+
+def _is_all_latin(text: str) -> bool:
+    """Check if text contains ONLY Latin/ASCII chars (no Hebrew)."""
+    stripped = re.sub(r'[\s\d\.,;:!?\-\'"()\[\]{}…·–—/\\@#$%^&*+=<>]', '', text)
+    if not stripped:
+        return True
+    return not bool(re.search(r'[\u0590-\u05FF]', stripped))
+
+
 async def stt_transcribe(wav: bytes, lang: str) -> Optional[str]:
     """Stage 1 — Speech-to-Text via Whisper (ai-internal-net)."""
     lang_code = "es" if lang == "es" else "he"
@@ -132,6 +146,11 @@ async def stt_transcribe(wav: bytes, lang: str) -> Optional[str]:
             }
             if text.lower() in hallucinations or len(text) < 2:
                 print(f"[STT FILTER] Hallucination filtered out: '{text}'")
+                return None
+
+            # CRITICAL: When expecting Hebrew, reject if Whisper returned all-Latin (English hallucination)
+            if lang_code == "he" and _is_all_latin(text):
+                print(f"[STT FILTER] Hebrew expected but got Latin-only text, rejecting: '{text}'")
                 return None
 
             return text
@@ -279,7 +298,7 @@ async def converse(websocket: WebSocket, token: str = Query(default="dev")):
             transcript = await stt_transcribe(wav, source_lang)
             if not transcript:
                 await websocket.send_text(json.dumps({
-                    "type": "error", "code": "STT_EMPTY", "message": "No speech detected", "seq": seq
+                    "type": "error", "code": "STT_EMPTY", "message": "No se detectó voz", "seq": seq
                 }))
                 return
 
@@ -292,7 +311,7 @@ async def converse(websocket: WebSocket, token: str = Query(default="dev")):
             translated = await llm_translate(transcript, target_lang)
             if not translated:
                 await websocket.send_text(json.dumps({
-                    "type": "error", "code": "LLM_FAIL", "message": "Translation failed", "seq": seq
+                    "type": "error", "code": "LLM_FAIL", "message": "Error en la traducción", "seq": seq
                 }))
                 return
 

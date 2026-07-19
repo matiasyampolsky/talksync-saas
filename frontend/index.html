@@ -539,13 +539,22 @@
             msgCount.textContent = msgN;
 
             const el = document.createElement('div');
-            const sideClass = lang === 'es' ? 'es-side' : 'he-side';
+            // RULE: Hebrew content ALWAYS right, Spanish content ALWAYS left
+            const isHebrew = lang === 'he';
+            const sideClass = isHebrew ? 'he-side' : 'es-side';
             el.className = 'bubble ' + sideClass;
-            const emoji = role === 'transcript' ? '🗣️' : '🌍';
-            const lName = lang === 'es' ? 'Español' : 'עברית';
-            const subLabel = role === 'transcript' ? (lang === 'es' ? 'Original' : 'מקורי') : (lang === 'es' ? 'Traducción' : 'תרגום');
+
+            const emoji = role === 'original' ? '🗣️' : '🌍';
+            // Labels only in Spanish or Hebrew, NEVER English
+            let label;
+            if (isHebrew) {
+                label = role === 'original' ? '🗣️ עברית · מקורי' : '🌍 עברית · תרגום';
+            } else {
+                label = role === 'original' ? '🗣️ Español · Original' : '🌍 Español · Traducción';
+            }
+
             el.innerHTML = `
-                <div class="bubble-head"><span class="bubble-label">${emoji} ${lName} · ${subLabel}</span></div>
+                <div class="bubble-head"><span class="bubble-label">${label}</span></div>
                 <div class="bubble-text">${esc(text)}</div>
                 <div class="bubble-meta">${ts()}${extra ? ' · ' + extra : ''}</div>
             `;
@@ -594,8 +603,15 @@
                     switch (m.type) {
                         case 'session': setStatus('Listo — sesión activa', 'online'); break;
                         case 'status': setStatus('Procesando: ' + m.stage.toUpperCase(), 'busy'); setPipe(m.stage); showSkeleton(); break;
-                        case 'transcript': hideSkeleton(); addBubble(m.text, m.lang, 'transcript'); break;
-                        case 'translation': addBubble(m.translated, m.lang, 'translation', m.latency_ms + 'ms'); break;
+                        case 'transcript':
+                            hideSkeleton();
+                            // Original speech: position by its language
+                            addBubble(m.text, m.lang, 'original');
+                            break;
+                        case 'translation':
+                            // Translation result: position by TARGET language
+                            addBubble(m.translated, m.lang, 'translation', m.latency_ms + 'ms');
+                            break;
                         case 'audio': playB64(m.data, m.format); break;
                         case 'complete': setStatus('Listo', 'online'); setPipe('done'); showLatency(m.latency_ms); hideSkeleton(); break;
                         case 'config': srcLang = m.source_lang; tgtLang = m.target_lang; updLangs(); break;
