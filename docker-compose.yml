@@ -77,7 +77,7 @@ services:
     image: fedirz/faster-whisper-server:latest-cpu
     container_name: ts-whisper-core
     environment:
-      - WHISPER__MODEL=Systran/faster-whisper-large-v3
+      - WHISPER__MODEL=Systran/faster-distil-whisper-large-v3
       - WHISPER__COMPUTE_TYPE=int8
       - WHISPER__DEVICE=cpu
     volumes:
@@ -89,7 +89,7 @@ services:
       resources:
         limits:
           cpus: "2.0"
-          memory: 3G
+          memory: 2G
 
   # ─────────────────────────────────────────────
   # OLLAMA CORE — LLM Translation Engine (AI-Internal Only)

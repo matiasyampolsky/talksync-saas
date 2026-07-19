@@ -102,55 +102,41 @@ def pcm_to_wav(pcm: bytes, sr: int = 16000, ch: int = 1, bits: int = 16) -> byte
 # ══════════════════════════════════════════════
 import re
 
-def _contains_hebrew(text: str) -> bool:
-    """Check if text contains at least one Hebrew character."""
-    return bool(re.search(r'[\u0590-\u05FF]', text))
-
-def _is_all_latin(text: str) -> bool:
-    """Check if text contains ONLY Latin/ASCII chars (no Hebrew)."""
-    stripped = re.sub(r'[\s\d\.,;:!?\-\'"()\[\]{}…·–—/\\@#$%^&*+=<>]', '', text)
-    if not stripped:
-        return True
-    return not bool(re.search(r'[\u0590-\u05FF]', stripped))
-
 
 async def stt_transcribe(wav: bytes, lang: str) -> Optional[str]:
-    """Stage 1 — Speech-to-Text via Whisper (ai-internal-net)."""
+    """Stage 1 — Speech-to-Text via Whisper (ai-internal-net).
+    NOTE: The distil model outputs English regardless of input language.
+    We use it as an intermediate English transcript, then LLM translates."""
     lang_code = "es" if lang == "es" else "he"
     try:
-        async with httpx.AsyncClient(timeout=30.0) as c:
+        async with httpx.AsyncClient(timeout=45.0) as c:
             r = await c.post(
                 f"{WHISPER_URL}/v1/audio/transcriptions",
                 files={"file": ("audio.wav", wav, "audio/wav")},
                 data={
-                    "model": "Systran/faster-whisper-large-v3",
+                    "model": "Systran/faster-distil-whisper-large-v3",
                     "language": lang_code,
-                    "task": "transcribe",
                     "response_format": "json",
                     "vad_filter": "true",
                     "vad_parameters": json.dumps({"min_silence_duration_ms": 500, "speech_pad_ms": 100}),
-                    "initial_prompt": "Conversación en español claro y fluido." if lang_code == "es" else "שלום מה שלומך, אני מדבר בעברית ברורה. כן, הכל בסדר ותודה רבה.",
                 },
             )
             r.raise_for_status()
             text = r.json().get("text", "").strip()
+            print(f"[STT RAW] lang={lang_code}, raw_output='{text}'")
             if not text:
                 return None
 
             # Filter out common Whisper silence/noise hallucinations
             hallucinations = {
                 "thank you.", "thank you", "thanks for watching.", "thanks for watching",
-                "subtitles by", "amara.org", "i don't know.", "i don't know", "gracias.",
+                "subtitles by", "amara.org", "i don't know.", "i don't know",
                 "subtítulos por", "you", "the end", "suscríbete", "subscribe", "---",
-                "תודה.", "תודה רבה.", "צפייה נעימה", "כתוביות", "by", "bye"
+                "תודה.", "תודה רבה.", "צפייה נעימה", "כתוביות", "by", "bye",
+                "gracias.", "gracias por ver.", "you're welcome.",
             }
-            if text.lower() in hallucinations or len(text) < 2:
-                print(f"[STT FILTER] Hallucination filtered out: '{text}'")
-                return None
-
-            # CRITICAL: When expecting Hebrew, reject if Whisper returned all-Latin (English hallucination)
-            if lang_code == "he" and _is_all_latin(text):
-                print(f"[STT FILTER] Hebrew expected but got Latin-only text, rejecting: '{text}'")
+            if text.lower().strip('.!? ') in hallucinations or len(text) < 3:
+                print(f"[STT FILTER] Hallucination filtered: '{text}'")
                 return None
 
             return text
@@ -159,22 +145,33 @@ async def stt_transcribe(wav: bytes, lang: str) -> Optional[str]:
         return None
 
 
-async def llm_translate(text: str, target_lang: str) -> Optional[str]:
-    """Stage 2 — LLM Translation via Ollama (ai-internal-net). Low temperature to prevent hallucination."""
+async def llm_translate(text: str, from_lang: str, to_lang: str) -> Optional[str]:
+    """Translate text from one language to another via Ollama LLM.
+    Supported lang codes: 'en', 'es', 'he'."""
     if not text:
         return None
 
-    if target_lang == "he":
+    lang_names = {"en": "English", "es": "Spanish (Castellano)", "he": "Hebrew"}
+    from_name = lang_names.get(from_lang, from_lang)
+    to_name = lang_names.get(to_lang, to_lang)
+
+    if to_lang == "he":
         system_prompt = (
-            "You are a professional human translator from Spanish to Hebrew. "
-            "Translate the following Spanish text into natural, perfectly fluent Hebrew using ONLY Hebrew script characters (alef-bet / עברית). "
-            "Never use Latin alphabet, English, or transliteration. Output ONLY the final Hebrew translation, without introductory or explanatory text."
+            f"You are a professional translator from {from_name} to Hebrew. "
+            "Translate the text into natural Hebrew using ONLY Hebrew script (אותיות עבריות). "
+            "Never use Latin alphabet, English, or transliteration. "
+            "Output ONLY the Hebrew translation, nothing else."
+        )
+    elif to_lang == "es":
+        system_prompt = (
+            f"You are a professional translator from {from_name} to Spanish. "
+            "Translate the text into natural, fluent Spanish (Castellano). "
+            "Output ONLY the Spanish translation using Spanish letters, nothing else."
         )
     else:
         system_prompt = (
-            "You are a professional human translator from Hebrew to Spanish. "
-            "Translate the following Hebrew text into natural, perfectly fluent Spanish (Castellano). "
-            "Output ONLY the final Spanish translation using normal Spanish letters, without introductory or explanatory text or Hebrew letters."
+            f"Translate the following {from_name} text into {to_name}. "
+            "Output ONLY the translation, nothing else."
         )
 
     try:
@@ -188,7 +185,7 @@ async def llm_translate(text: str, target_lang: str) -> Optional[str]:
                     "stream": False,
                     "options": {
                         "num_ctx": 512,
-                        "temperature": 0.15,
+                        "temperature": 0.1,
                         "top_p": 0.85,
                         "repeat_penalty": 1.1,
                         "num_predict": 256,
@@ -197,7 +194,9 @@ async def llm_translate(text: str, target_lang: str) -> Optional[str]:
                 },
             )
             r.raise_for_status()
-            return r.json().get("response", "").strip() or None
+            result = r.json().get("response", "").strip()
+            print(f"[LLM] {from_lang}->{to_lang}: '{text[:50]}' => '{result[:80]}'")
+            return result or None
     except Exception as e:
         print(f"[LLM ERR] {e}")
         return None
@@ -285,30 +284,46 @@ async def converse(websocket: WebSocket, token: str = Query(default="dev")):
     session_stats = {"messages": 0, "total_latency_ms": 0}
 
     async def run_pipeline(audio_data: bytes, seq: int):
-        """Execute full STT→LLM→TTS pipeline with structured response."""
+        """Execute full STT→LLM(2-step)→TTS pipeline.
+        Whisper distil outputs English. We translate EN→source_lang and EN→target_lang."""
         t0 = time.time()
 
         async def send_status(stage: str):
             await websocket.send_text(json.dumps({"type": "status", "stage": stage, "seq": seq}))
 
         try:
-            # ── STT ──
+            # ── STT (outputs English regardless of input language) ──
             await send_status("stt")
             wav = pcm_to_wav(audio_data)
-            transcript = await stt_transcribe(wav, source_lang)
-            if not transcript:
+            en_transcript = await stt_transcribe(wav, source_lang)
+            if not en_transcript:
                 await websocket.send_text(json.dumps({
                     "type": "error", "code": "STT_EMPTY", "message": "No se detectó voz", "seq": seq
                 }))
                 return
 
-            await websocket.send_text(json.dumps({
-                "type": "transcript", "lang": source_lang, "text": transcript, "seq": seq
-            }))
+            print(f"[PIPELINE] seq={seq} STT English intermediate: '{en_transcript}'")
 
-            # ── LLM Translation ──
+            # ── LLM: 2-step translation from English intermediate ──
             await send_status("llm")
-            translated = await llm_translate(transcript, target_lang)
+
+            # Run both translations concurrently for speed
+            source_text_task = llm_translate(en_transcript, "en", source_lang)
+            target_text_task = llm_translate(en_transcript, "en", target_lang)
+            source_text, translated = await asyncio.gather(source_text_task, target_text_task)
+
+            # Send transcript (what the user said, in their language)
+            if source_text:
+                await websocket.send_text(json.dumps({
+                    "type": "transcript", "lang": source_lang, "text": source_text, "seq": seq
+                }))
+            else:
+                # Fallback: show the English transcript
+                await websocket.send_text(json.dumps({
+                    "type": "transcript", "lang": source_lang, "text": en_transcript, "seq": seq
+                }))
+
+            # Send translation (in the target language)
             if not translated:
                 await websocket.send_text(json.dumps({
                     "type": "error", "code": "LLM_FAIL", "message": "Error en la traducción", "seq": seq
@@ -319,7 +334,7 @@ async def converse(websocket: WebSocket, token: str = Query(default="dev")):
             await websocket.send_text(json.dumps({
                 "type": "translation",
                 "lang": target_lang,
-                "original": transcript,
+                "original": source_text or en_transcript,
                 "translated": translated,
                 "seq": seq,
                 "latency_ms": latency_ms,

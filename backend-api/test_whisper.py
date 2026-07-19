@@ -27,7 +27,7 @@ async def test_transcription():
             "http://whisper-core:8000/v1/audio/transcriptions",
             files={"file": ("test.wav", wav, "audio/wav")},
             data={
-                "model": "Systran/faster-distil-whisper-large-v3",
+                "model": "Systran/faster-whisper-large-v3",
                 "language": "es",
                 "response_format": "json",
             },
@@ -41,7 +41,7 @@ async def test_transcription():
             "http://whisper-core:8000/v1/audio/transcriptions",
             files={"file": ("test.wav", wav, "audio/wav")},
             data={
-                "model": "Systran/faster-distil-whisper-large-v3",
+                "model": "Systran/faster-whisper-large-v3",
                 "language": "he",
                 "response_format": "json",
             },
