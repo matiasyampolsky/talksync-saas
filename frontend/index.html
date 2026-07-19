@@ -428,12 +428,12 @@
         <!-- ══ DIRECTION ══ -->
         <div class="direction-bar">
             <div class="lang-chip src">
-                <span class="flag">🇪🇸</span>
+                <span class="flag" id="srcFlag">🇪🇸</span>
                 <span class="name" id="srcLabel">Español</span>
             </div>
             <button id="swapBtn" class="swap-btn" aria-label="Intercambiar idiomas">⇄</button>
             <div class="lang-chip tgt">
-                <span class="flag">🇮🇱</span>
+                <span class="flag" id="tgtFlag">🇮🇱</span>
                 <span class="name" id="tgtLabel">עברית</span>
             </div>
         </div>
@@ -691,6 +691,8 @@
         function updLangs() {
             srcLabel.textContent = srcLang === 'es' ? 'Español' : 'עברית';
             tgtLabel.textContent = tgtLang === 'he' ? 'עברית' : 'Español';
+            $('srcFlag').textContent = srcLang === 'es' ? '🇪🇸' : '🇮🇱';
+            $('tgtFlag').textContent = tgtLang === 'he' ? '🇮🇱' : '🇪🇸';
         }
 
         /* ═══ EVENTS ═══ */

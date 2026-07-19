@@ -123,7 +123,7 @@ async def stt_transcribe(wav: bytes, lang: str) -> Optional[str]:
                 f"{WHISPER_URL}/v1/audio/transcriptions",
                 files={"file": ("audio.wav", wav, "audio/wav")},
                 data={
-                    "model": "Systran/faster-distil-whisper-large-v3",
+                    "model": "Systran/faster-whisper-large-v3",
                     "language": lang_code,
                     "task": "transcribe",
                     "response_format": "json",
